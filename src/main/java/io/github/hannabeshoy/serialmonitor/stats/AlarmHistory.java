@@ -9,6 +9,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Keeps every raised alarm of a run so that a summary can list them in a useful order.
@@ -71,17 +73,38 @@ public final class AlarmHistory implements MonitorListener {
         return copy;
     }
 
+    /**
+     * The first {@code n} alarms of the run, oldest first; all of them if there were fewer.
+     * {@code limit} stops the stream after {@code n} elements, so it never fails like {@code get(n)} could.
+     *
+     * @throws IllegalArgumentException if {@code n} is negative
+     */
+    public synchronized List<Entry> first(int n) {
+        if (n < 0) throw new IllegalArgumentException("n must not be negative, got " + n);
+        return entries.stream()
+                .sorted(BY_TIME)
+                .limit(n)
+                .toList();
+    }
+
+    /**
+     * The alarm that went furthest beyond its limit, or empty if there was none. The natural order
+     * already puts the worst alarm first, so the worst is the minimum of that order; for equal
+     * severity the earlier alarm wins, the same as in {@link #sorted()}.
+     */
+    public synchronized Optional<Entry> mostSevere() {
+        return entries.stream().min(Comparator.naturalOrder());
+    }
+
     public synchronized int size() {
         return entries.size();
     }
 
     /** One line per alarm, most severe first; empty when there was none. */
     public String report() {
-        StringBuilder sb = new StringBuilder();
-        for (Entry e : sorted()) {
-            sb.append(String.format("  %s = %.1f (limit %.1f, %.0f %% beyond) at frame %d%n",
-                    e.key(), e.value(), e.limit(), 100 * e.severity(), e.seq()));
-        }
-        return sb.toString();
+        return sorted().stream()
+                .map(e -> String.format("  %s = %.1f (limit %.1f, %.0f %% beyond) at frame %d%n",
+                        e.key(), e.value(), e.limit(), 100 * e.severity(), e.seq()))
+                .collect(Collectors.joining());
     }
 }

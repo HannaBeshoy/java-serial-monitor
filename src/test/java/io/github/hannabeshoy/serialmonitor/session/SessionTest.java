@@ -16,8 +16,10 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.DoubleSummaryStatistics;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,6 +111,69 @@ public class SessionTest {
         assertEquals(55.2, s.highest("D").orElseThrow().value(), 1e-9);
         assertTrue(s.highest("L").isEmpty());
         assertEquals(List.of("D", "T"), new ArrayList<>(s.sensorNames().keySet()));
+    }
+
+    // ------------------------------------------------------------------ stream queries
+
+    @Test
+    public void readingsAtLeastKeepsOneSensorHighestFirst() {
+        Session s = sample();
+        assertEquals(List.of(t(1, 25.3), t(2, 24.4)), s.readingsAtLeast("T", 24.0));
+        assertEquals(List.of(d(1, 55.2), d(2, 31.0)), s.readingsAtLeast("D", Double.NEGATIVE_INFINITY));  // timeout left out
+        assertEquals(List.of("T2", "D2", "T0", "D0", "T1", "D1"), keysAndSeqs(s));    // the session's own order is unchanged
+    }
+
+    @Test
+    public void readingsAtLeastIncludesAValueExactlyAtTheLimit() {
+        Session s = sample();
+        assertEquals(List.of(t(1, 25.3), t(2, 24.4)), s.readingsAtLeast("T", 24.4));  // >= keeps 24.4
+        assertEquals(List.of(t(1, 25.3)), s.readingsAtLeast("T", 24.41));
+        assertEquals(List.of(), s.readingsAtLeast("T", 25.31));
+    }
+
+    @Test
+    public void readingsAtLeastOfAnEmptySessionOrUnknownSensorIsEmpty() {
+        assertEquals(List.of(), new Session("empty", "nothing", START).readingsAtLeast("T", 0));
+        assertEquals(List.of(), sample().readingsAtLeast("X", 0));
+    }
+
+    @Test
+    public void statisticsSummariseTheValidReadingsOfOneSensor() {
+        DoubleSummaryStatistics temp = sample().statistics("T");
+        assertEquals(3, temp.getCount());
+        assertEquals(23.9, temp.getMin(), 1e-9);
+        assertEquals(25.3, temp.getMax(), 1e-9);
+        assertEquals((24.4 + 23.9 + 25.3) / 3, temp.getAverage(), 1e-9);
+        assertEquals(2, sample().statistics("D").getCount());                         // the timeout is not counted
+    }
+
+    @Test
+    public void statisticsWithoutReadingsHaveCountZero() {
+        DoubleSummaryStatistics none = new Session("empty", "nothing", START).statistics("T");
+        assertEquals(0, none.getCount());
+        assertEquals(0.0, none.getAverage(), 0);
+        assertEquals(Double.NEGATIVE_INFINITY, none.getMax(), 0);
+    }
+
+    @Test
+    public void recentCountsBackFromTheNewestReading() {
+        Session s = sample();                                                          // frames at START + 0, 1 and 2 s
+        assertEquals(List.of(t(2, 24.4), d(2, 31.0), t(1, 25.3), d(1, 55.2)), s.recent(Duration.ofSeconds(1)));
+        assertEquals(6, s.recent(Duration.ofMinutes(5)).size());
+    }
+
+    @Test
+    public void recentIncludesAReadingExactlyOneWindowOld() {
+        Session s = sample();
+        assertEquals(List.of(t(2, 24.4), d(2, 31.0)), s.recent(Duration.ZERO));       // only the newest frame
+        assertEquals(2, s.recent(Duration.ofMillis(999)).size());                     // frame 1 is 1000 ms older: not in 999 ms ...
+        assertEquals(4, s.recent(Duration.ofMillis(1000)).size());                    // ... but in exactly 1000 ms
+    }
+
+    @Test
+    public void recentOfAnEmptySessionIsEmptyAndANegativeWindowIsRejected() {
+        assertEquals(List.of(), new Session("empty", "nothing", START).recent(Duration.ofMinutes(1)));
+        assertThrows(IllegalArgumentException.class, () -> sample().recent(Duration.ofSeconds(-1)));
     }
 
     // ------------------------------------------------------------------ label

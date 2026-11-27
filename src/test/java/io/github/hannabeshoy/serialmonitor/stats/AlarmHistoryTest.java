@@ -15,7 +15,9 @@ import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 public class AlarmHistoryTest {
 
@@ -78,6 +80,48 @@ public class AlarmHistoryTest {
         String report = sample().report();
         assertTrue(report.startsWith("  D = 150.0 (limit 100.0, 50 % beyond)"));
         assertEquals(4, report.lines().count());
+    }
+
+    @Test
+    public void firstGivesTheOldestAlarmsInTimeOrder() {
+        List<AlarmHistory.Entry> two = sample().first(2);
+        assertEquals(2, two.size());
+        assertEquals("L", two.get(0).key());                     // L and T share frame 1: key decides, as in BY_TIME
+        assertEquals("T", two.get(1).key());
+        assertEquals(1, two.get(1).seq());
+    }
+
+    @Test
+    public void firstWithZeroOrMoreThanThereAre() {
+        AlarmHistory h = sample();
+        assertEquals(List.of(), h.first(0));
+        assertEquals(h.byTime(), h.first(4));                    // exactly all of them
+        assertEquals(h.byTime(), h.first(10));                   // more than there are: no exception
+    }
+
+    @Test
+    public void firstOfAnEmptyHistoryIsEmptyAndANegativeCountIsRejected() {
+        assertEquals(List.of(), new AlarmHistory().first(3));
+        assertThrows(IllegalArgumentException.class, () -> sample().first(-1));
+    }
+
+    @Test
+    public void mostSevereIsTheAlarmFurthestBeyondItsLimit() {
+        AlarmHistory h = sample();
+        assertTrue(h.mostSevere().isPresent());
+        assertEquals("D", h.mostSevere().get().key());
+        assertEquals(h.sorted().get(0), h.mostSevere().get());
+        assertFalse(new AlarmHistory().mostSevere().isPresent());
+    }
+
+    @Test
+    public void mostSevereTieGoesToTheEarlierAlarm() {
+        AlarmHistory h = new AlarmHistory();
+        h.onAlarm(alarm("T", 33, 30, 5, true));                  // 10 % beyond, recorded first but later in time
+        h.onAlarm(alarm("T", 33, 30, 1, true));                  // 10 % beyond, earlier in time
+        assertEquals(1, h.mostSevere().get().seq());
+        h.onAlarm(alarm("T", 33.01, 30, 9, true));               // just a little more severe: now this one wins
+        assertEquals(9, h.mostSevere().get().seq());
     }
 
     @Test
