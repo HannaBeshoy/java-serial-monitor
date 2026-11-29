@@ -10,7 +10,8 @@ A desktop program that reads a sensor node (Arduino with an LM35 temperature sen
 - [x] Reader and dispatcher threads with a bounded queue, never blocking a live port
 - [x] Statistics, alarms, CSV log, console output and a Swing window with a trend plot
 - [x] Sessions saved and loaded with serialization, sorted three ways and exported as a text report
-- [x] **61 JUnit tests pass**, all with simulated or recorded data
+- [x] Stream queries on a session (readings above a limit, per-sensor statistics, the last N seconds) and on the alarm history (first N alarms, the most severe one)
+- [x] **74 JUnit tests pass**, all with simulated or recorded data
 - [x] Arduino sketch written; its output is checked by replaying it through the parser
 - [ ] Tested with the real Arduino and sensors (planned for the lab day, December 2026)
 
@@ -97,7 +98,8 @@ mvn test
 | `SimulatedSourceTest` | same seed gives the same lines, fault rates, close, replay |
 | `MonitorTest` | every line counted once, lost-frame detection, node restart, alarms end to end, unknown keys, fast stop, dropping under load without false "lost" counts, failing listeners, I/O errors |
 | `CsvLoggerTest` | RFC 4180 escaping, one row per event, folder creation |
-| `SessionTest` | the value comparator's sign rule, the three sort orders, the label check, the exact text export, save then load gives an equal new session, the transient source, rejected files |
+| `SessionTest` | the value comparator's sign rule, the three sort orders, the label check, the exact text export, save then load gives an equal new session, the transient source, rejected files, the stream queries with their limits (`>=`, an inclusive time window, empty sessions) |
+| `AlarmHistoryTest` | the natural order and the `BY_TIME` comparator, `compareTo` consistent with `equals`, the report, the first N alarms (0, all, more than there are, negative), the most severe alarm and its tie rule, `equals`/`hashCode` of sensors |
 | `MainTest` | every option, bad input, a full console run, a missing file, save then show gives the same report |
 
 ## What the course topics became
@@ -113,12 +115,13 @@ mvn test
 | Checked exceptions, chaining, try-with-resources | `FrameException`, `CsvLogger`, `Main.run` |
 | Event handling | listener pattern in `Monitor`, Swing `ActionListener`, `Timer` |
 | Concurrency | reader and dispatcher threads, `BlockingQueue`, atomics, `CountDownLatch`, `synchronized` stats, the Swing event thread |
-| Lambdas and streams | statistics in `RollingStats`, listener calls, the trend plot |
+| Lambdas and streams | statistics in `RollingStats`, listener calls, the trend plot, the session and alarm queries (see Lab 8) |
 | `Comparable`, `Comparator`, sorting by several criteria | `AlarmHistory.Entry`: most severe alarm first, then earliest, then by key; `BY_TIME` as a second order; the end-of-run alarm summary |
 | `equals` and `hashCode` | `Sensor` (class, key, unit, range) and `Lm35TemperatureSensor` (adds its reference voltage) |
 | Files | CSV output, replay input, session text export and save/load |
 | **Lab 6** (Lab 6 slides): access levels, a validating setter, a custom checked exception, `super(...)` and `this(...)`, static methods vs instance state, `Comparable` | `private` fields and a `protected` constructor in `Sensor`; `Session.setLabel` (the constructor calls it, so the check is in one place); `FrameException`; `Lm35TemperatureSensor`, `UltrasonicDistanceSensor` and `LightSensor` call `super(...)`, `Session(String, DataSource)` calls `this(...)`; static `Session.load` and `SensorRegistry.standard()` make objects, instance `Session.save` works on one; `AlarmHistory.Entry implements Comparable` |
 | **Lab 7** (Lab 7 slides): the three `Comparator` forms and a lambda, a custom interface, `PrintWriter`, serialization | `ReadingComparatorByValue` (separate class), `Session.ArrivalOrder` (inner class), the anonymous comparator in `Session.sortBySensorName`, lambdas in `Session.sensorNames` and `SensorRegistry.sortedByName`; `Session implements SortableReadings`; `Session.exportText` (`PrintWriter` in try-with-resources); `Session.save` and `Session.load` (`ObjectOutputStream`, `ObjectInputStream`), `Session`, `Reading` and `MonitorStats` are `Serializable`, `serialVersionUID`, the `transient` live source |
+| **Lab 8** (Lab 8 slides): streams, lambdas, method references, `Optional`, `LocalDate` | `Session.readingsAtLeast` (`filter` then `sorted`, the session's own list is not changed), `Session.statistics` (`Collectors.summarizingDouble`), `Session.recent` (`max` on the reading times gives an `Optional`, then a `Duration` window; the monitor stamps readings with `Instant`, so it uses `Instant` and `Duration` where the lab uses `LocalDate`), `AlarmHistory.first` (`sorted(BY_TIME).limit(n)`), `AlarmHistory.mostSevere` (an `Optional` from `min` of the natural order), `AlarmHistory.report` (`map` then `Collectors.joining`), `ifPresentOrElse` in `Session.writeTo`; method references such as `Reading::valid`, `Reading::value`, `out::println`, `monitor::stop` |
 
 The [project guide](docs/PROJECT_GUIDE.md) explains each design choice.
 

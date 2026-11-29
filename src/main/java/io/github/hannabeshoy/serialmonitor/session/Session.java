@@ -16,15 +16,18 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.DoubleSummaryStatistics;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Everything one monitoring run received: its label, where the lines came from, when it started,
@@ -41,6 +44,11 @@ import java.util.Optional;
  * <p>The three sort methods show the three ways of writing a {@link Comparator}: a separate
  * class ({@link ReadingComparatorByValue}), a private inner class and an anonymous class.
  * {@link #sensorNames()} adds the modern form, a lambda.
+ *
+ * <p>The queries {@link #readingsAtLeast}, {@link #statistics} and {@link #recent} are streams:
+ * a source ({@code readings.stream()}), lazy intermediate operations ({@code filter},
+ * {@code sorted}, {@code map}) and one terminal operation that runs them ({@code toList},
+ * {@code collect}, {@code max}).
  */
 public final class Session implements SortableReadings, MonitorListener, Serializable {
 
@@ -187,6 +195,51 @@ public final class Session implements SortableReadings, MonitorListener, Seriali
                 .min(new ReadingComparatorByValue());           // "smallest" in a descending order = highest
     }
 
+    // ---------------------------------------------------------------- queries with streams
+
+    /**
+     * The valid readings of one sensor whose value is at least {@code limit}, highest first.
+     * A reading exactly at the limit is included ({@code >=}, not {@code >}).
+     */
+    public synchronized List<Reading> readingsAtLeast(String key, double limit) {
+        return readings.stream()
+                .filter(r -> r.key().equals(key))
+                .filter(Reading::valid)                         // NaN would fail the test below anyway, but say it
+                .filter(r -> r.value() >= limit)
+                .sorted(new ReadingComparatorByValue())         // sorts the stream, not the session's list
+                .toList();                                      // the terminal operation: only now does anything run
+    }
+
+    /**
+     * Count, minimum, mean and maximum of the valid readings of one sensor. With no valid reading
+     * the count is 0 (and the mean 0, the minimum +Infinity, the maximum -Infinity), so check the count first.
+     */
+    public synchronized DoubleSummaryStatistics statistics(String key) {
+        return readings.stream()
+                .filter(r -> r.key().equals(key) && r.valid())
+                .collect(Collectors.summarizingDouble(Reading::value));
+    }
+
+    /**
+     * The readings of the last {@code window} of the session, in the session's current order. The
+     * window ends at the newest reading, not at the present moment, so it works the same on a
+     * session loaded from a file a week later. A reading exactly {@code window} older than the
+     * newest one is included.
+     *
+     * @throws IllegalArgumentException if the window is negative
+     */
+    public synchronized List<Reading> recent(Duration window) {
+        if (window.isNegative()) throw new IllegalArgumentException("the window must not be negative, got " + window);
+        Optional<Instant> newest = readings.stream()
+                .map(Reading::time)
+                .max(Comparator.naturalOrder());                // empty when there are no readings
+        if (newest.isEmpty()) return List.of();
+        Instant from = newest.get().minus(window);
+        return readings.stream()
+                .filter(r -> !r.time().isBefore(from))          // "not before" keeps the boundary itself
+                .toList();
+    }
+
     /** Form 4, the modern one: a lambda. Each sensor that sent readings, as key to name, sorted by name. */
     public synchronized Map<String, String> sensorNames() {
         Map<String, String> byKey = new LinkedHashMap<>();
@@ -215,15 +268,9 @@ public final class Session implements SortableReadings, MonitorListener, Seriali
         if (!sensors.isEmpty()) {
             w.println();
             w.println("highest value per sensor:");
-            sensors.forEach((key, name) -> {
-                Optional<Reading> top = highest(key);
-                if (top.isPresent()) {
-                    Reading r = top.get();
-                    w.printf(Locale.ROOT, "  %-20s %s at frame #%d%n", name, value(r), r.seq());
-                } else {
-                    w.printf(Locale.ROOT, "  %-20s no valid reading%n", name);
-                }
-            });
+            sensors.forEach((key, name) -> highest(key).ifPresentOrElse(
+                    r -> w.printf(Locale.ROOT, "  %-20s %s at frame #%d%n", name, value(r), r.seq()),
+                    () -> w.printf(Locale.ROOT, "  %-20s no valid reading%n", name)));
         }
         w.println();
         w.println("readings:");

@@ -22,7 +22,7 @@ The monitor only knows `Sensor`. Which `convert` runs is decided at run time by 
 
 ## 3. Sources behind an interface
 
-`DataSource` has three methods (`readLine`, `describe`, `close`) and one **default method**, `isLive()`. `SerialPortSource`, `SimulatedSource` and `ReplaySource` implement it. The monitor and all tests are written against the interface, which is what makes all 61 tests possible without an Arduino.
+`DataSource` has three methods (`readLine`, `describe`, `close`) and one **default method**, `isLive()`. `SerialPortSource`, `SimulatedSource` and `ReplaySource` implement it. The monitor and all tests are written against the interface, which is what makes all 74 tests possible without an Arduino.
 
 `SimulatedSource` produces exactly what the node would send, through the same `FrameCodec.format`, and can inject the four faults a real cable shows: a changed character, a garbage line, a missing frame and a sensor timeout. A fixed **seed** makes every run repeatable, so tests can expect exact results.
 
@@ -56,6 +56,16 @@ Shared counters are `AtomicLong` (lock-free, safe from both threads). `RollingSt
 ## 7. Statistics with streams
 
 `RollingStats` keeps the last 120 values in an `ArrayDeque` and computes min, max and mean with `DoubleSummaryStatistics` from a stream, and the standard deviation with a second stream pass. The summary is returned as an immutable record, a safe snapshot for another thread.
+
+A saved session and the alarm history answer questions with streams. Each one is a source (`list.stream()`), lazy intermediate operations (`filter`, `sorted`, `map`, `limit`) and one terminal operation that runs them (`toList`, `collect`, `max`, `min`):
+
+- `Session.readingsAtLeast(key, limit)`: the valid readings of one sensor at or above a limit, highest first. `sorted` orders the stream only; the session's list keeps its order.
+- `Session.statistics(key)`: count, min, mean and max of one sensor with `Collectors.summarizingDouble`. With no readings the count is 0, so callers check it before using the mean.
+- `Session.recent(window)`: the readings of the last `window` (a `Duration`), counted back from the newest reading found with `max`, not from now, so a session loaded days later gives the same answer. The boundary is inclusive.
+- `AlarmHistory.first(n)`: the oldest `n` alarms with `sorted(BY_TIME).limit(n)`, which never fails when there are fewer than `n`.
+- `AlarmHistory.mostSevere()`: an `Optional`, empty when there was no alarm. It is the minimum of the natural order, so it always agrees with the first line of the report.
+
+A loop was replaced only where the stream reads better: `AlarmHistory.report` is now `map` plus `Collectors.joining`, and `Session.writeTo` uses `Optional.ifPresentOrElse` instead of `isPresent` and `get`.
 
 ## 8. Files
 
